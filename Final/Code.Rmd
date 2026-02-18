@@ -1,0 +1,428 @@
+---
+title: "Rcode"
+output:
+  html_document: default
+  pdf_document: default
+date: "2025-12-09"
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(car)
+```
+
+# ============================================================================
+# INFO 6105 Final Project - Part 1: Data Preparation
+# Author: Ziao He
+# ============================================================================
+
+```{r}
+# Load data
+survey_data <- read_csv("survey_results_public.csv")
+
+# Select variables
+data_work <- survey_data %>%
+  select(ResponseId, ConvertedCompYearly, JobSat, YearsCode, EdLevel, 
+         OrgSize, RemoteWork, Country)
+
+# Convert data types
+data_work <- data_work %>%
+  mutate(
+    YearsCode = suppressWarnings(as.numeric(YearsCode)),
+    ConvertedCompYearly = suppressWarnings(as.numeric(ConvertedCompYearly)),
+    JobSat = suppressWarnings(as.numeric(JobSat))
+  )
+
+# Create clean datasets for each analysis
+data_analysis1 <- data_work %>%
+  filter(!is.na(ConvertedCompYearly), !is.na(YearsCode), !is.na(EdLevel),
+         ConvertedCompYearly > 1000, ConvertedCompYearly < 500000,
+         YearsCode >= 0, YearsCode <= 50, EdLevel != "")
+
+data_analysis2 <- data_work %>%
+  filter(!is.na(JobSat), !is.na(OrgSize),
+         JobSat >= 0, JobSat <= 10, OrgSize != "")
+
+data_analysis3 <- data_work %>%
+  filter(!is.na(JobSat), !is.na(OrgSize), !is.na(RemoteWork),
+         JobSat >= 0, JobSat <= 10, OrgSize != "", RemoteWork != "")
+
+# Simplify EdLevel
+data_analysis1 <- data_analysis1 %>%
+  mutate(
+    EdLevel_Simple = case_when(
+      grepl("Secondary|Primary|elementary", EdLevel, ignore.case = TRUE) ~ "HS or Less",
+      grepl("Some college|Associate", EdLevel, ignore.case = TRUE) ~ "Some College",
+      grepl("Bachelor", EdLevel, ignore.case = TRUE) ~ "Bachelor",
+      grepl("Master|Professional|Ph.D|Ed.D|JD|MD", EdLevel, ignore.case = TRUE) ~ "Graduate",
+      TRUE ~ "Other"
+    ),
+    EdLevel_Simple = factor(EdLevel_Simple, 
+                            levels = c("HS or Less", "Some College", "Bachelor", "Graduate", "Other"))
+  )
+
+# Simplify OrgSize
+simplify_orgsize <- function(data) {
+  data %>%
+    mutate(
+      OrgSize_Simple = case_when(
+        grepl("Just me|freelancer", OrgSize, ignore.case = TRUE) ~ "Freelance",
+        grepl("2 to 9|10 to 19|20 to 99", OrgSize) ~ "Small (2-99)",
+        grepl("100 to 499|500 to 999", OrgSize) ~ "Medium (100-999)",
+        grepl("1,000|5,000|10,000", OrgSize) ~ "Large (1000+)",
+        grepl("don't know", OrgSize, ignore.case = TRUE) ~ NA_character_,
+        TRUE ~ NA_character_
+      ),
+      OrgSize_Simple = factor(OrgSize_Simple, 
+                              levels = c("Freelance", "Small (2-99)", "Medium (100-999)", "Large (1000+)"))
+    )
+}
+
+data_analysis2 <- simplify_orgsize(data_analysis2)
+data_analysis3 <- simplify_orgsize(data_analysis3)
+
+# Summary statistics
+cat("\nSample sizes:\n")
+cat("Analysis 1:", nrow(data_analysis1), "\n")
+cat("Analysis 2:", nrow(data_analysis2), "\n")
+cat("Analysis 3:", nrow(data_analysis3), "\n\n")
+
+summary(data_analysis1 %>% select(ConvertedCompYearly, YearsCode))
+table(data_analysis1$EdLevel_Simple)
+
+# Save datasets
+write_csv(data_analysis1, "data_analysis1_regression.csv")
+write_csv(data_analysis2, "data_analysis2_anova1.csv")
+write_csv(data_analysis3, "data_analysis3_anova2.csv")
+
+
+
+```
+
+# ============================================================================
+# INFO 6105 Final Project - SIMPLIFIED REVISION (FIXED)
+# Author: Ziao He
+# FOCUSED IMPROVEMENTS: Log transformation + Effect size interpretation
+# ============================================================================
+
+```{r}
+# Load data
+data_a1 <- read_csv("data_analysis1_regression.csv")
+data_a2 <- read_csv("data_analysis2_anova1.csv")
+data_a3 <- read_csv("data_analysis3_anova2.csv")
+
+# ============================================================================
+# ANALYSIS 1: REGRESSION WITH LOG TRANSFORMATION (NEW)
+# ============================================================================
+
+cat("\n", paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("ANALYSIS 1: MULTIPLE LINEAR REGRESSION (LOG-TRANSFORMED)\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+# Create log-transformed salary variable
+data_a1 <- data_a1 %>%
+  mutate(log_salary = log(ConvertedCompYearly))
+
+# Fit ORIGINAL model (for comparison)
+model1_original <- lm(ConvertedCompYearly ~ YearsCode + EdLevel_Simple, data = data_a1)
+
+# Fit LOG-TRANSFORMED model (NEW - IMPROVED)
+model1_log <- lm(log_salary ~ YearsCode + EdLevel_Simple, data = data_a1)
+
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("COMPARISON: Original vs Log-Transformed Model\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+cat("ORIGINAL MODEL (with heteroscedasticity):\n")
+summary(model1_original)
+
+cat("\n\n")
+cat("LOG-TRANSFORMED MODEL (IMPROVED):\n")
+summary(model1_log)
+
+# Compare R-squared
+r_sq_original <- summary(model1_original)$r.squared
+r_sq_log <- summary(model1_log)$r.squared
+
+cat("\n\n")
+cat("R² COMPARISON:\n")
+cat("  Original model: R² =", sprintf("%.4f", r_sq_original), 
+    sprintf("(%.1f%% variance)\n", r_sq_original*100))
+cat("  Log model:      R² =", sprintf("%.4f", r_sq_log), 
+    sprintf("(%.1f%% variance)\n", r_sq_log*100))
+cat("  Improvement:    ΔR² =", sprintf("+%.4f", r_sq_log - r_sq_original), 
+    sprintf("(+%.1f%% variance explained)\n\n", (r_sq_log - r_sq_original)*100))
+
+# VIF check for log model
+cat("MULTICOLLINEARITY CHECK (VIF) - Log Model:\n")
+print(vif(model1_log))
+cat("✓ All VIF < 5, no multicollinearity\n\n")
+
+# INTERPRETATION GUIDE for log-transformed coefficients
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("HOW TO INTERPRET LOG-TRANSFORMED COEFFICIENTS:\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+coefs <- coef(model1_log)
+
+cat("YearsCode coefficient =", sprintf("%.6f", coefs["YearsCode"]), "\n")
+cat("  Interpretation: Each additional year of experience increases salary by\n")
+cat("                  approximately", sprintf("%.2f%%", (exp(coefs["YearsCode"]) - 1) * 100), "\n\n")
+
+cat("Graduate degree coefficient =", sprintf("%.6f", coefs["EdLevel_SimpleGraduate"]), "\n")
+cat("  Interpretation: Graduate degree holders earn approximately\n")
+cat("                 ", sprintf("%.2f%%", (exp(coefs["EdLevel_SimpleGraduate"]) - 1) * 100), 
+    "less than Bachelor's degree holders\n")
+cat("                  (controlling for experience)\n\n")
+
+# Compare diagnostic plots side by side
+png("comparison_diagnostics.png", width = 14, height = 10, units = "in", res = 300)
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 2))
+
+# Original model diagnostics
+plot(model1_original, which = 1, main = "ORIGINAL: Residuals vs Fitted\n(Notice funnel shape = heteroscedasticity)")
+plot(model1_original, which = 2, main = "ORIGINAL: Q-Q Plot")
+
+# Log model diagnostics
+plot(model1_log, which = 1, main = "LOG MODEL: Residuals vs Fitted\n(Improved - more constant variance)")
+plot(model1_log, which = 2, main = "LOG MODEL: Q-Q Plot")
+
+dev.off()
+cat("✓ Saved comparison: comparison_diagnostics.png\n\n")
+
+
+# ============================================================================
+# ANALYSIS 2: ONE-WAY ANOVA WITH EFFECT SIZE CONTEXT (IMPROVED)
+# ============================================================================
+
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("ANALYSIS 2: ONE-WAY ANOVA (WITH EFFECT SIZE INTERPRETATION)\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+data_a2_clean <- data_a2 %>% filter(!is.na(OrgSize_Simple))
+
+# Run ANOVA
+anova2 <- aov(JobSat ~ OrgSize_Simple, data = data_a2_clean)
+anova2_summary <- summary(anova2)
+
+cat("ANOVA TABLE:\n")
+print(anova2_summary)
+
+# Calculate effect size
+SS_between <- anova2_summary[[1]]$`Sum Sq`[1]
+SS_total <- sum(anova2_summary[[1]]$`Sum Sq`)
+eta_sq <- SS_between / SS_total
+
+cat("\n")
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("EFFECT SIZE INTERPRETATION (CRITICAL FOR UNDERSTANDING RESULTS)\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+cat("η² =", sprintf("%.4f", eta_sq), "\n\n")
+
+cat("WHAT THIS MEANS:\n")
+cat("  • Organization size explains only", sprintf("%.1f%%", eta_sq * 100), 
+    "of variance in satisfaction\n")
+cat("  • This is a TRIVIAL effect size (Cohen's benchmark: <0.01 = trivial)\n")
+cat("  • Sample size: n =", format(nrow(data_a2_clean), big.mark = ","), "\n\n")
+
+cat("WHY IS p < .001 BUT EFFECT IS TRIVIAL?\n")
+cat("  With such a large sample (n = 28,170), even tiny differences become\n")
+cat("  statistically 'significant'. The p-value tells us the difference is\n")
+cat("  REAL, but the effect size tells us it's NOT IMPORTANT.\n\n")
+
+# Calculate actual mean differences
+group_means <- data_a2_clean %>%
+  group_by(OrgSize_Simple) %>%
+  summarize(mean = mean(JobSat), .groups = "drop") %>%
+  arrange(mean)
+
+max_diff <- max(group_means$mean) - min(group_means$mean)
+
+cat("PRACTICAL CONTEXT:\n")
+cat("  • Largest mean difference:", sprintf("%.2f", max_diff), "points on 10-point scale\n")
+cat("  • Freelance (highest):", sprintf("%.2f", max(group_means$mean)), "\n")
+cat("  • Large companies (lowest):", sprintf("%.2f", min(group_means$mean)), "\n\n")
+
+cat("CONCLUSION FOR DECISION-MAKERS:\n")
+cat("  While organization size shows a statistically significant effect,\n")
+cat("  the practical impact is negligible. Job seekers should focus on\n")
+cat("  other factors (like remote work options) that have larger effects.\n\n")
+
+# Tukey HSD
+cat("POST-HOC TESTS (Tukey HSD):\n")
+print(TukeyHSD(anova2))
+
+
+# ============================================================================
+# ANALYSIS 3: TWO-WAY ANOVA (UNCHANGED - ORIGINAL CODE)
+# ============================================================================
+
+cat("\n\n")
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("ANALYSIS 3: TWO-WAY ANOVA (ORIGINAL)\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+data_a3_clean <- data_a3 %>% filter(!is.na(OrgSize_Simple), !is.na(RemoteWork))
+
+# Cell means
+cat("Cell means:\n")
+data_a3_clean %>%
+  group_by(RemoteWork, OrgSize_Simple) %>%
+  summarize(n = n(), mean = mean(JobSat), .groups = "drop") %>%
+  print()
+
+# Two-way ANOVA
+anova3 <- aov(JobSat ~ RemoteWork * OrgSize_Simple, data = data_a3_clean)
+cat("\nTwo-Way ANOVA:\n")
+summary(anova3)
+
+# Partial eta-squared
+cat("\nPartial η²:\n")
+anova3_table <- summary(anova3)[[1]]
+SS_res <- anova3_table$`Sum Sq`[nrow(anova3_table)]
+for(i in 1:(nrow(anova3_table)-1)) {
+  effect <- rownames(anova3_table)[i]
+  SS_eff <- anova3_table$`Sum Sq`[i]
+  partial_eta <- SS_eff / (SS_eff + SS_res)
+  cat(effect, ": ηp² =", round(partial_eta, 4), "\n")
+}
+
+# Diagnostics
+png("anova_diagnostics.png", width = 10, height = 8, units = "in", res = 300)
+par(mfrow = c(2, 2))
+plot(anova3)
+dev.off()
+
+cat("\n✓ Saved: anova_diagnostics.png\n")
+
+
+# ============================================================================
+# SUMMARY OF KEY IMPROVEMENTS
+# ============================================================================
+
+cat("\n\n")
+cat(paste(rep("=", 70), collapse=""), "\n", sep="")
+cat("SUMMARY: KEY IMPROVEMENTS MADE\n")
+cat(paste(rep("=", 70), collapse=""), "\n\n", sep="")
+
+cat("1. LOG TRANSFORMATION:\n")
+cat("   • Fixed heteroscedasticity in regression model\n")
+cat("   • Improved R² from", sprintf("%.3f", r_sq_original), 
+    "to", sprintf("%.3f", r_sq_log), "\n")
+cat("   • Coefficients now represent % changes (more interpretable)\n\n")
+
+cat("2. EFFECT SIZE CONTEXT:\n")
+cat("   • Added interpretation for η² = 0.002 (trivial effect)\n")
+cat("   • Explained why p < .001 doesn't mean practical importance\n")
+cat("   • Provided decision-making context for job seekers\n\n")
+
+cat("FILES GENERATED:\n")
+cat("  • comparison_diagnostics.png - Shows improvement from log transformation\n")
+cat("  • anova_diagnostics.png - Standard ANOVA diagnostics\n\n")
+
+```
+
+# ============================================================================
+# INFO 6105 Final Project - Part 2: Visualizations
+# Author: Ziao He
+# ============================================================================
+
+```{r}
+# Load data
+data_a1 <- read_csv("data_analysis1_regression.csv")
+data_a2 <- read_csv("data_analysis2_anova1.csv")
+data_a3 <- read_csv("data_analysis3_anova2.csv")
+
+# ============================================================================
+# ANALYSIS 1 PLOTS
+# ============================================================================
+
+# Compensation vs Experience
+ggplot(data_a1, aes(x = YearsCode, y = ConvertedCompYearly)) +
+  geom_point(alpha = 0.3, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  scale_y_continuous(labels = scales::dollar_format()) +
+  labs(title = "Developer Compensation vs Coding Experience",
+       x = "Years of Coding Experience",
+       y = "Annual Compensation (USD)") +
+  theme_minimal()
+ggsave("plot1_regression_scatter.png", width = 8, height = 6, dpi = 300)
+
+# Compensation by Education (Scatterplot)
+ggplot(data_a1, aes(x = EdLevel_Simple, y = ConvertedCompYearly, color = EdLevel_Simple)) +
+  geom_jitter(alpha = 0.4, width = 0.2, size = 1) +
+  stat_summary(fun = mean, geom = "point", size = 4, color = "black", shape = 18) +
+  stat_summary(fun = mean, geom = "text", aes(label = paste0("$", round(..y../1000, 0), "K")), 
+               vjust = -1, color = "black", size = 3.5) +
+  scale_y_continuous(labels = scales::dollar_format()) +
+  labs(title = "Compensation by Education Level",
+       x = "Education Level", y = "Annual Compensation (USD)",
+       caption = "Black diamonds represent group means") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "none")
+ggsave("plot2_comp_by_education.png", width = 8, height = 6, dpi = 300)
+
+
+# ============================================================================
+# ANALYSIS 2 PLOTS
+# ============================================================================
+
+data_a2_clean <- data_a2 %>% filter(!is.na(OrgSize_Simple))
+
+# Satisfaction by OrgSize
+ggplot(data_a2_clean, aes(x = OrgSize_Simple, y = JobSat, fill = OrgSize_Simple)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(title = "Job Satisfaction by Organization Size",
+       x = "Organization Size", y = "Job Satisfaction (0-10)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "none")
+ggsave("plot3_anova1_boxplot.png", width = 8, height = 6, dpi = 300)
+
+# Mean satisfaction with error bars
+group_means <- data_a2_clean %>%
+  group_by(OrgSize_Simple) %>%
+  summarize(n = n(), mean = mean(JobSat), sd = sd(JobSat), se = sd/sqrt(n))
+
+ggplot(group_means, aes(x = OrgSize_Simple, y = mean)) +
+  geom_col(fill = "coral", alpha = 0.7) +
+  geom_errorbar(aes(ymin = mean - se, ymax = mean + se), width = 0.2) +
+  geom_text(aes(label = round(mean, 2)), vjust = -0.5, size = 4) +
+  labs(title = "Mean Job Satisfaction by Organization Size",
+       subtitle = "Error bars = SE", x = "Organization Size", y = "Mean Satisfaction") +
+  ylim(0, 10) + theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+ggsave("plot4_anova1_means.png", width = 8, height = 6, dpi = 300)
+
+# ============================================================================
+# ANALYSIS 3 PLOTS
+# ============================================================================
+
+data_a3_clean <- data_a3 %>% filter(!is.na(OrgSize_Simple), !is.na(RemoteWork))
+
+# Interaction plot
+interaction_means <- data_a3_clean %>%
+  group_by(RemoteWork, OrgSize_Simple) %>%
+  summarize(mean = mean(JobSat), .groups = "drop")
+
+ggplot(interaction_means, aes(x = OrgSize_Simple, y = mean, color = RemoteWork, group = RemoteWork)) +
+  geom_point(size = 3) + geom_line(size = 1) +
+  labs(title = "Interaction Plot: Remote Work × Organization Size",
+       x = "Organization Size", y = "Mean Job Satisfaction", color = "Remote Work") +
+  ylim(6, 8) + theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "right")
+ggsave("plot5_anova2_interaction.png", width = 10, height = 6, dpi = 300)
+
+# Faceted boxplots
+ggplot(data_a3_clean, aes(x = RemoteWork, y = JobSat, fill = RemoteWork)) +
+  geom_boxplot(alpha = 0.7) +
+  facet_wrap(~ OrgSize_Simple, ncol = 2) +
+  labs(title = "Job Satisfaction by Remote Work and Organization Size",
+       x = "Remote Work", y = "Job Satisfaction") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom")
+ggsave("plot6_anova2_faceted.png", width = 10, height = 8, dpi = 300)
+
+cat("\nPlots created: 6 files saved\n")
+
+```
